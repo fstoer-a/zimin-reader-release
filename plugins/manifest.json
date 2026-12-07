@@ -1,6 +1,6 @@
 {
- "version": "20261207.aaa6c26f",
- "updatedAt": "2026-12-07T08:08:10Z",
+ "version": "20261207.9995a336",
+ "updatedAt": "2026-12-07T08:16:35Z",
  "plugins": [
   {
    "id": "@vscode/markdown-it-katex",
@@ -9305,7 +9305,8 @@
    "minApiVersion": 1,
    "sha256": "a90b27d006cb28f61bda94d8d34c18b7981fd7aaa23839f77c87a1d1ad2a20de",
    "reviewed": true,
-   "weeklyDownloads": 0
+   "weeklyDownloads": 0,
+   "nameZhCN": "日语语言包"
   },
   {
    "id": "markdown-it-inline-mark",
