@@ -1,296 +1,555 @@
-# 插件 API（v1）
+# 插件开发手册（apiVersion 1）
 
-> 本文档是插件 API 的**变更日志与契约**。修改 `zimin.*` 或 `plugin.json` schema 前必须先改本文档。
+> 适用版本：1.0.8 ｜ 面向外部插件作者
+> 本文档是插件 API 的契约与开发教程。修改 `zimin.*` 或 `plugin.json` schema 前必须先改本文档。
 >
-> 阅读顺序：先读「plugin.json schema」与「插件类型」，再读所选类型的加载语义；
-> 「权限说明」描述了当前唯一的保护机制，投稿前必须阅读；「开发与调试」「发布流程」给出落地步骤。
+> 阅读路径：§1 五分钟上手 ｜ §2 插件类型 ｜ §3 API 参考 ｜ §4 L2 声明式扩展 ｜ §5 清单字段全表 ｜
+> §6 权限与限制（投稿前必读） ｜ §7 调试 ｜ §8 投稿流程 ｜ §9 变更日志
 
-## apiVersion 1（0.9.9 起生效）
+---
 
-### plugin.json schema
+## 目录
 
-| 字段 | 类型 | 必须 | 说明 |
+1. [五分钟上手](#1-五分钟上手)
+2. [插件类型](#2-插件类型)
+3. [API 参考](#3-api-参考)
+4. [L2 声明式扩展](#4-l2-声明式扩展)
+5. [manifest 字段全表](#5-manifest-字段全表)
+6. [权限与限制](#6-权限与限制)
+7. [调试方法](#7-调试方法)
+8. [投稿流程](#8-投稿流程)
+9. [变更日志](#9-变更日志)
+
+---
+
+## 1. 五分钟上手
+
+目标：写一个 `renderer` 插件，把行内的 `==文字==` 渲染为 `<mark>文字</mark>`。
+
+### 1.1 目录结构
+
+插件以目录为单位组织。目录名建议与 `id` 一致，以下三个文件放在同一层目录中：
+
+```
+highlight-mark/
+├── plugin.json    必需：插件元信息
+├── index.js       必需：入口文件（plugin.json 的 main 指向它）
+└── LICENSE        建议：许可证全文
+```
+
+`plugin.json` 与 `index.js` 必须位于压缩包的**根层级**，不得再套一层同名目录。
+换一种说法：把 `highlight-mark/` 目录本身列为压缩内容，或在目录内部全选文件压缩，
+而不是压缩 `highlight-mark` 这个文件夹本身。
+
+### 1.2 `plugin.json` 全文
+
+```json
+{
+  "id": "highlight-mark",
+  "name": "高亮标记",
+  "nameEn": "Highlight mark",
+  "version": "1.0.0",
+  "type": "renderer",
+  "main": "index.js",
+  "description": "把 ==文字== 渲染为高亮标记。",
+  "descriptionEn": "Renders ==text== as a highlighted mark.",
+  "author": "example",
+  "license": "MIT",
+  "minApiVersion": 1
+}
+```
+
+`id` 约定为 npm 包名形态（`kebab-case`）；`@scope/name` 形态在安装时落为单层目录
+`@scope__name`，可正常使用。`id` 不得包含 `..`、冒号或路径分隔符前缀。
+
+### 1.3 `index.js` 全文
+
+```js
+/**
+ * highlight-mark：把行内 ==文字== 渲染为 <mark>文字</mark>。
+ * 入口导出一个函数，宿主调用时传入 markdown-it 实例。
+ */
+module.exports = function highlightMarkPlugin(md) {
+  md.inline.ruler.before('emphasis', 'highlight_mark', function (state, silent) {
+    var pos = state.pos;
+    var src = state.src;
+
+    // 起始标记必须是 ==
+    if (src.charCodeAt(pos) !== 0x3d || src.charCodeAt(pos + 1) !== 0x3d) return false;
+
+    var end = pos + 2;
+    while (end < src.length) {
+      // 反斜杠转义的下一个字符跳过不判定
+      if (src.charCodeAt(end) === 0x5c) {
+        end += 2;
+        continue;
+      }
+      if (src.charCodeAt(end) === 0x3d && src.charCodeAt(end + 1) === 0x3d) {
+        var text = src.slice(pos + 2, end);
+        // 空标记（====）不成立
+        if (text.trim() === '') return false;
+        if (silent) return true;
+
+        state.push('highlight_mark_open', 'mark', 1).markup = '==';
+        state.push('text', '', 0).content = text;
+        state.push('highlight_mark_close', 'mark', -1).markup = '==';
+        state.pos = end + 2;
+        return true;
+      }
+      end++;
+    }
+    // 找不到闭合标记，交还给后续规则
+    return false;
+  });
+};
+```
+
+入口文件的三种导出形态均受支持：
+
+| 形态 | 写法 | 说明 |
+|---|---|---|
+| CJS 直接导出函数 | `module.exports = function (md) {}` | 推荐 |
+| CJS 默认导出对象 | `module.exports = { default: fn }` | 兼容 Babel 产物 |
+| 包导出对象 | `module.exports = { full / bare / light }` | 兼容 markdown-it-emoji v3 一类多入口包，按 full 取用 |
+| ESM 默认导出 | `export default function (md) {}` | 入口文件按 ES module 解析时使用 |
+
+导出对象不是函数时，插件加载被拒绝并报「入口未导出函数」。
+
+### 1.4 验证结果
+
+上述规则在宿主同版本 markdown-it（14.x）下的实际输出：
+
+| 输入 | 输出 |
+|---|---|
+| `行内 ==标记== 与 **粗体**。` | `<p>行内 <mark>标记</mark> 与 <strong>粗体</strong>。</p>` |
+| `==**嵌套**==` | `<p><mark>**嵌套**</mark></p>`（标记内不再解析行内语法） |
+| 含 `==` 的代码片段 | 代码块与行内代码优先于本规则，不进入 `==` 判定 |
+| `空 ==== 不匹配` | `<p>空 ==== 不匹配</p>` |
+| `未闭合 ==abc` | `<p>未闭合 ==abc</p>` |
+
+若需要标记内部再解析行内语法（例如 `==**粗体**==` 输出 `<mark><strong>粗体</strong></mark>`），
+在中止规则时把 `state.pos` 指向内容起点并调用 `md.inline.ruler2` 做后期处理，
+或直接改用 `md.inline.ruler.after('emphasis', …)` 观察渲染后的 token 序列。
+
+### 1.5 本地加载与联调
+
+1. 将 `highlight-mark/` 目录内的文件打成 zip（根层级直接是 `plugin.json` 与 `index.js`）。
+2. 打开「插件商店」，选择「从本地导入」，选中该 zip。
+3. 导入即安装到插件目录并立即生效，无需重启应用。
+4. 修改代码后重新导入同一 zip 即可覆盖旧版本。
+
+---
+
+## 2. 插件类型
+
+`plugin.json` 的 `type` 决定加载路径。缺省或空串一律按 `renderer` 处理，
+取值大小写不敏感、前后空格忽略。上述四值之外的取值按「不支持的类型」处理：
+插件被跳过加载，应用照常运行，商店条目上显示 `不支持的类型：<原值>`。
+
+| type | 能做什么 | 不能做什么 | `main` 指向 |
 |---|---|---|---|
-| id | string | ✓ | 插件唯一标识（npm 包名） |
-| name | string | ✓ | 显示名（商店清单元数据优先） |
-| version | string | ✓ | 语义化版本 |
-| main | string | ✓ | 入口文件（相对插件目录；运行期由后端补成绝对路径）。renderer/prism-lang 为 JS，css-theme 为 CSS |
-| description | string |   | 描述（清单元数据优先） |
-| badge | string |   | ai-reviewed / unreviewed / verified-pack（0.9.92 起自动收录条目统一判为 unreviewed，社区旧值见 `legacyBadge`）|
-| minApiVersion | number |   | 要求的最低插件 API 版本（不满足拒绝加载并提示升级） |
-| l2 | array |   | L2a 声明式扩展（见下） |
-| type | string |   | **0.9.91 新增**：`renderer`（默认，缺省即此值）/ `prism-lang` / `css-theme`；**1.0.7 新增** `locale-pack`；未知值跳过加载并在商店标「不支持的类型」 |
-| language | string | prism-lang ✓ | Prism 语言 id（如 `rust`） |
-| aliases | string[] |   | 语言别名（如 `["rs"]`），加载后注册 `Prism.languages[alias]` |
-| requires | string[] |   | 需要先加载的 Prism 组件 id（如 `["markup-templating"]`） |
-| scheme | string |   | css-theme 建议值：`light` / `dark`（仅商店展示用） |
-| generated | object |   | 我们生成的包带来源信息：`{ source: "prismjs", version: "1.29.0", path: "components/prism-rust.js" }`，用于溯源与重生成 |
-| nameEn / nameJa / nameZhTW | string |   | **1.0.7 新增**：插件名的多语言版本（作者填）。商店按当前界面语言取；缺失时用构建期机翻缓存，再缺失回落到 `name` 原文 |
-| descriptionEn / descriptionJa / descriptionZhTW | string |   | **1.0.7 新增**：同上，描述的多语言版本，回退顺序一致 |
-| locale | string | locale-pack ✓ | **1.0.7 新增**：语言包提供的语言 id（`ko` / `pt-BR` …）。**不得占用内置四语** `zh-CN`/`zh-TW`/`en`/`ja` |
-| localeName | string |   | 语言自称（`한국어` / `Français`），语言下拉框与商店类型标签用；缺失时显示 `locale` |
+| `renderer` | 增加或改写 Markdown 语法与渲染结果；声明 L2 热键 | 改动应用界面结构 | JS 入口 |
+| `prism-lang` | 为代码块增加高亮语言、注册语言别名与依赖 | 改动渲染管线的其它环节 | prismjs 组件 JS |
+| `css-theme` | 替换阅读区（正文）配色 | 改动顶栏、侧栏等界面元素 | CSS 文件 |
+| `locale-pack` | 增加一门界面语言 | 覆盖或修改内置三语的文案 | 文案表 JS |
 
-补充字段（实际生效但不在加载校验路径上）：
+### 2.1 `renderer`
 
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| author | string | 作者署名，商店卡片展示 |
-| homepage | string | 作者主页，商店详情展示 |
-| license | string | 许可证标识（SPDX），商店详情展示 |
-| repository | string | 源码地址；GPL 类许可证要求对外可见源码时必填 |
-| usage | string | 用法说明，纯文本，可多行，商店详情弹窗展示 |
-| example | string | 示例代码片段，纯文本，详情弹窗按 `<pre>` 原样展示，不解析、不执行 |
-| css | string | 需要一并注入的 CSS 文件（相对插件目录） |
-| category / conflicts | string / string[] | `renderer` 专用：商店分类与功能冲突标识，由维护方在清单中维护 |
-
-是否需要填写多语言字段：`zh-CN` 界面直接使用 `name` / `description`；
-`en` / `ja` / `zh-TW` 三语界面先取作者填写的对应字段，缺失时使用构建期生成的译文并标注「机翻」，
-再缺失则回落到原文。插件语言包带来的第三方语言（`ko` 等）无对应字段，一律回落到英文。
-
-### 插件类型（0.9.91 引入，1.0.7 补 `locale-pack`）
-
-| type | 行为 | 代码落点 |
-|---|---|---|
-| `renderer`（默认） | markdown-it 插件：入口导出函数，收到 `md` 实例 | `src/core/pluginLoader.ts` → `applyActivePlugins` |
-| `prism-lang` | Prism 语言包：入口是 prismjs 组件代码，注入宿主 Prism 实例 | `src/core/prismPacks.ts` |
-| `css-theme` | CSS 主题包：`main` 指向 `.css`，注入 `<style data-pkg-theme>` | `src/core/themePacks.ts` |
-| `locale-pack` | 界面语言包：`main` 导出 `{ "app.name": "…" }`，合并进 vue-i18n（**1.0.7**） | `src/core/localePacks.ts` |
-
-各类型的适用面：
-
-- `renderer`：扩展 Markdown 语法与渲染结果（缩写、容器、脚注、任务列表等），生态最大。
-- `prism-lang`：只增加代码块高亮语言，不改渲染管线。
-- `css-theme`：只替换阅读区配色，不改应用整体界面。
-- `locale-pack`：只增加界面语言，不改应用自带文案与逻辑。
-
-`type` 归一规则（`src/core/pluginLoader.ts` 的 `pluginKind`）：缺省或空串 → `renderer`；
-大小写不敏感，前后空格忽略；除上述四值外的任何值 → `unsupported`，**跳过加载但正常运行**，
-商店对该条目显示「不支持的类型」并给出原值，不弹错误。
-
-**向后兼容**：缺 `type` 的旧插件一律按 `renderer` 处理，行为与 0.9.9 完全一致。
-
-### prism-lang 加载语义
-
-- 注入方式：`runPrismComponent(code, Prism)`（即把 Prism 作为**参数**传给包代码），
-  **不把 Prism 挂到 window**。兼容 prismjs 1.29 的 `(function (Prism) { … }(Prism))` 与
-  直接 `Prism.languages.x = {…}` 两种形态。
-- 依赖顺序：`requires` 里的组件先加载（内置语言或本次安装的包满足）；缺依赖时该包单独失败并给出原因。
-- 别名：加载成功后 `Prism.languages[alias] = Prism.languages[language]`。
-- 停用：只删除**该插件新增的** `Prism.languages` key（记录加载前后的 key 差集），内置语言与其它包不受影响。
-- 失败降级：单个包抛错 → `console.warn` + 商店里标「加载失败：原因」，其它包与主渲染继续。
-
-### css-theme 加载语义
-
-- 注入：`<style data-pkg-theme="<id>">` 追加到 `document.head`，卸载/切换即移除。
-- 作用域前缀化（加载时执行一次）：
-  - 顶层选择器统一加 `.markdown-body`；已以 `.markdown-body` 开头的原样保留；
-  - `:root` / `html` / `body` → `.markdown-body`（不改写全局 CSS 变量、不影响顶栏/侧栏）；
-  - `@media` / `@supports` / `@layer` / `@container` 内部递归前缀化；`@keyframes` / `@font-face` 内部不前缀。
-- 互斥：同一时刻只启用 1 个主题包，启用新的自动停用旧的；启用状态存 `settings.json` 的 `activeThemePack`（空串=应用默认配色）。
-- 生成包会在样式头部附带一段「页面级配色」（`--text` / `--code-bg` 等变量写在 `.markdown-body` 上），使主题真正换掉正文与代码块配色。
-
-### locale-pack 加载语义（1.0.7）
+扩展 Markdown 语法与渲染结果，生态中条目最多。`plugin.json` 最简形态：
 
 ```json
-{ "type": "locale-pack", "locale": "ko", "localeName": "한국어", "main": "ko.js" }
+{ "id": "my-renderer", "name": "我的渲染插件", "version": "1.0.0", "type": "renderer", "main": "index.js" }
 ```
 
-- 入口导出 **扁平文案表**（也接受嵌套对象）：`module.exports = { "app.name": "지민 문서 리더", … }`，
-  key 必须与 `src/locales/zh-CN.ts` 对齐；对齐不上的 key 丢弃（不写进死 key），一个都对不上则整体失败。
-- 合并：`i18n.global.setLocaleMessage(locale, …)`；**先用 `en` 打底**，插件缺的 key 显示英文
-  （不是掉回中文），商店里会记录缺 key 数。
-- 停用/卸载：清掉该语言的消息；若当前界面正停在它上面，回落到 `en`。
-- 语言下拉框：启用后该语言自动出现在 `设置 → 语言`（数据来自 `composables/useLocale.ts` 的 `pluginLocales`）。
-- 语言 id 形状：`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$`，即 `ko` / `pt-BR` / `zh-Hans` 这类；不匹配直接失败。
-- 多个语言包提供同一语言时，先加载者生效；下拉框按加载顺序排列。
-- 当前界面停在该语言上时停用或卸载该语言包，界面回落到 `en`。
-- 权限：本批按现有 `zimin.invoke` 白名单方式加载（**不额外扩权**，不读文件、不联网、只往 i18n 里写消息），
-  等 `design-plugin-perm` 落地后再接权限模型。
+入口为 markdown-it 插件函数，宿主在渲染管线装配时调用一次。编写规则时只使用 markdown-it
+公开 API（`md.inline.ruler` / `md.block.ruler` / `md.core.ruler` / `md.renderer.rules`），
+不要读写实例上的内部私有结构。
 
-### L2a 声明式扩展（v1）
+可选的 `css` 字段用于随插件注入样式：
 
 ```json
-{ "l2": [ { "type": "keymap", "title": "放大字号", "hotkey": "Mod-Alt-=", "action": "zoomIn" } ] }
+{ "id": "my-renderer", "type": "renderer", "main": "index.js", "css": "style.css" }
 ```
 
-- type 目前仅 `keymap`；`hotkey` 与 `action` 必须是字符串，否则该条被忽略（不影响插件加载）。
-  `action` 必须是内置命令名，拼写错误时该热键不触发任何动作。
-- 加载器转成 `plugin.<id>.<action>` 注册进命令注册表，`title` 缺省时为 `<id>: <action>`
-- action 映射宿主内置命令 `app.<action>`（如 zoomIn → app.zoomIn）；找不到则按原 id 尝试
-- 当前可映射的内置命令：`zoomIn` / `zoomOut` / `zoomReset` / `imageReport` / `toggleMultiSelect` /
-  `saveAs` / `toggleEdit` / `printDoc` / `toggleSidebar` / `focusSearch` / `copyRich` / `find` / `replace`
-- 热键支持 `Mod`/`Shift`/`Alt` 修饰，顺序固定为 `Mod-Shift-Alt-<键>`；`Mod--` 表示减号键
-- 系统与编辑器保留键不可绑定：`Mod-C / V / X / A / Z / Y / S`、`Tab`、`Escape`、`F5`、`F11`、`F12`
-- L2a 只适用于 `renderer` 类型插件；插件停用或卸载时其命令一并注销，热键不残留
+### 2.2 `prism-lang`
 
-### 宿主命名空间 zimin
+为代码块高亮增加语言。`main` 指向从 prismjs 组件生成的 JS 文件，
+宿主把 Prism 实例作为参数传入包代码执行，不把 Prism 挂到 `window` 上。
 
-插件入口以 `(module, exports, zimin)` 三个形参执行（CJS），或通过 `export default` 返回（ESM）。
-`zimin` 是冻结对象（`Object.freeze`），**写入无效，且不会抛错**。
+```json
+{
+  "id": "prism-rust",
+  "name": "Rust 语法高亮",
+  "version": "1.0.0",
+  "type": "prism-lang",
+  "main": "prism-rust.js",
+  "language": "rust",
+  "aliases": ["rs"],
+  "requires": ["markup-templating"]
+}
+```
+
+- `language` 必填，为 Prism 语言 id；
+- `aliases` 可选，加载成功后注册 `Prism.languages[alias] = Prism.languages[language]`；
+- `requires` 可选，列出需要先加载的组件 id；缺依赖时该包单独失败并给出原因，其它插件不受影响；
+- 兼容 prismjs 1.29 的 `(function (Prism) { … }(Prism))` 与直接赋值 `Prism.languages.x = {…}` 两种形态；
+- 停用该插件只移除它新增的 `Prism.languages` 键，内置语言与其它包不受影响。
+
+### 2.3 `css-theme`
+
+替换阅读区配色。`main` 指向 CSS 文件，装载为 `<style data-pkg-theme="<id>">` 追加到文档头部，
+停用或切换即移除。建议同时填写 `scheme`（`light` / `dark`），供商店展示与筛选。
+
+```json
+{ "id": "my-theme", "name": "我的配色", "version": "1.0.0", "type": "css-theme", "main": "theme.css", "scheme": "dark" }
+```
+
+样式作用域由加载器统一前缀化：
+
+- 顶层选择器统一加 `.markdown-body` 前缀；已以 `.markdown-body` 开头的原样保留；
+- `:root` / `html` / `body` 改写为 `.markdown-body`，不改变应用级 CSS 变量，不影响顶栏与侧栏；
+- `@media` / `@supports` / `@layer` / `@container` 内部递归前缀化；`@keyframes` / `@font-face` 内部不前缀；
+- 同一时刻只启用一个主题包，启用新主题自动停用旧的；空值表示应用默认配色。
+
+配色变更落在 `.markdown-body` 上（`--text`、`--code-bg` 一类变量），
+主题生效范围是正文与代码块。
+
+### 2.4 `locale-pack`
+
+增加一门界面语言（1.0.7 起）。
+
+```json
+{
+  "id": "locale-pack-ko",
+  "name": "한국어 로케일 팩",
+  "version": "1.0.0",
+  "type": "locale-pack",
+  "main": "ko.js",
+  "locale": "ko",
+  "localeName": "한국어"
+}
+```
+
+```js
+// ko.js：扁平文案表，也接受嵌套对象
+module.exports = {
+  "app.name": "지민 문서 리더",
+  "settings.title": "설정"
+};
+```
+
+- `locale` 必填，语言 id 形状为 `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?`，例如 `ko`、`pt-BR`；
+- `locale` 不得占用内置三语 `zh-CN` / `zh-TW` / `en`；`ja` 自 1.0.8 起由语言包插件提供，可以占用；
+- key 必须与应用的文案键对齐：对齐不上的 key 被丢弃，一个都对不上则整包加载失败；
+- 缺失的 key 显示英文（不是回落到中文），商店会记录缺失数量；
+- 启用后该语言自动出现在「设置 → 语言」下拉中；停用或卸载后若界面正停在该语言，回落到英文；
+- 多个语言包提供同一语言时，先加载者生效。
+
+---
+
+## 3. API 参考
+
+### 3.1 宿主命名空间 `zimin`
+
+插件入口以 `(module, exports, zimin)` 三个形参执行（CJS），或以 `export default` 返回函数（ESM）。
+`zimin` 是冻结对象，对其赋值不会生效，也不抛错。
 
 | 成员 | 类型 | 说明 |
 |---|---|---|
-| apiVersion | number | 当前 = 1。插件用 `minApiVersion` 声明所需最低版本，主程序更高时忽略 |
-| invoke | function | `invoke(command, args?): Promise<unknown>`，**受白名单约束**，见下 |
+| `zimin.apiVersion` | number | 当前值 `1`。插件在 `plugin.json` 用 `minApiVersion` 声明所需最低版本，宿主版本更高时忽略该项声明 |
+| `zimin.invoke` | function | `invoke(command, args?): Promise<unknown>`，受白名单约束，见 3.2 |
 
-#### `zimin.invoke` 白名单
+### 3.2 `zimin.invoke` 白名单
 
-当前白名单**只有一条**：
+白名单当前只有一条命令：
 
 | 命令 | 参数 | 返回值 | 约束 |
 |---|---|---|---|
-| `plugin_write_export` | `{ filename: string, bytes: number[], abs_path?: string }` | 实际写入的绝对路径 | 单次上限 64 MB；`abs_path` 必须是绝对路径、不含 `..`、父目录须已存在；未给 `abs_path` 时写入宿主导出目录，安卓上同名文件自动加序号、不覆盖已有文件 |
+| `plugin_write_export` | `{ filename: string, bytes: number[], abs_path?: string }` | 实际写入的绝对路径 | 单次上限 64 MB；`abs_path` 必须为绝对路径、不含 `..`、父目录须已存在；未给 `abs_path` 时写入宿主导出目录，安卓上同名文件自动追加序号，不覆盖已有文件 |
 
-未列在白名单内的命令一律立即 reject，错误信息中带完整白名单，便于自查。
+白名单之外的命令立即被拒绝，错误信息附带完整白名单，便于自查。
 
-`plugin_write_export` 的典型用途：把 Markdown 渲染结果转成其它格式（例如 Word）后落盘，
-由插件自行生成字节内容，宿主只负责写文件。
+`plugin_write_export` 的用途是让插件把自行生成的字节落盘（例如转换为其它格式后的文件），
+宿主只负责写文件。
 
-#### 能力边界（务必如实理解）
+```js
+// 同步文本写入示例：插件负责生成字节，宿主负责落盘
+function utf8Bytes(text) {
+  var out = [];
+  for (var i = 0; i < text.length; i++) {
+    var c = text.codePointAt(i);
+    if (c > 0xffff) i++;
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+  }
+  return out;
+}
 
-- `zimin` **不是权限系统**，而是「命名空间收敛」：它把插件的调用入口收窄到一张短表，
-  避免插件依赖内部命令名。
-- 插件代码与主界面**同源同上下文**执行，可访问 `window` / `document`，可直接发起网络请求。
-  `zimin.invoke` 的白名单只约束经它发出的调用，不构成隔离。
-- 宿主当前**未提供**沙箱。详见 `docs/VERIFY_APP_COMMAND_ACL.md` 与 `docs/DESIGN_PLUGIN_PERMISSIONS.md`。
+zimin.invoke('plugin_write_export', {
+  filename: 'export.txt',
+  bytes: utf8Bytes('hello')
+}).then(function (absPath) {
+  console.log('已写入', absPath);
+}).catch(function (err) {
+  console.error('写入失败', err);
+});
+```
 
-### 导出协议
+### 3.3 执行与导出约定
 
-- CJS：`module.exports` = 插件函数，或 `{ default / full / bare / light }`（markdown-it-emoji v3 形态取 full）
-- ESM：`export default` 插件函数
-- 均不是 → 拒绝加载并提示「入口未导出函数」
+- 入口代码在 WebView 中执行，与主界面同源同上下文（见 §6）；
+- Node.js 内置模块（`fs` / `path` / `process` 等）不可用；
+- 单次写入上限 64 MB，超出即被拒绝；
+- 插件可在运行时通过 `console` 输出日志，日志进入 WebView 调试控制台（见 §7）。
 
-### 包来源与信任（0.9.91）
+---
 
-| 项 | 结论 |
+## 4. L2 声明式扩展
+
+L2a 允许在 `plugin.json` 中声明热键，无需编写代码。仅 `renderer` 类型插件适用。
+
+```json
+{
+  "id": "my-renderer",
+  "type": "renderer",
+  "main": "index.js",
+  "l2": [
+    { "type": "keymap", "title": "放大字号", "hotkey": "Mod-Alt-=", "action": "zoomIn" },
+    { "type": "keymap", "title": "恢复字号", "hotkey": "Mod-Alt-0", "action": "zoomReset" }
+  ]
+}
+```
+
+规则：
+
+- `type` 目前仅支持 `keymap`；`hotkey` 与 `action` 必须为字符串，否则该条被忽略，不影响插件加载；
+- `action` 必须是下表列出的内置命令名；拼写错误时该热键不触发任何动作；
+- `title` 缺省时显示为 `<id>: <action>`；
+- 热键支持 `Mod` / `Shift` / `Alt` 修饰，顺序固定为 `Mod-Shift-Alt-<键>`；`Mod--` 表示减号键；
+- 停用或卸载插件时其命令一并注销，热键不残留。
+
+可映射的 13 个内置命令：
+
+| `action` | 功能 |
 |---|---|
-| 语言包 / 主题包来源 | 只由 `tools/pack_sync.py` 从固定版本 `prismjs` 生成，**不开放第三方上传** |
-| 审核 | 免人工审核，但要求：固定上游版本 + 哈希随清单（`badge: "verified-pack"`）+ 脚本可复现 |
-| 执行面 | 语言包仍在**主 realm** 执行（只是把 Prism 当参数传入），不额外扩权；**这不是沙箱** |
-| 主题包 | 强制作用域前缀化，不能改 `.markdown-body` 之外的样式 |
-| 清单字段 | 生成条目额外带 `type` / `sha256` / `download` / `sizeKb` / `generated` / `language`+`aliases`+`requires` 或 `scheme` |
+| `zoomIn` | 放大字号 |
+| `zoomOut` | 缩小字号 |
+| `zoomReset` | 恢复默认字号 |
+| `imageReport` | 图片检查报告 |
+| `toggleMultiSelect` | 切换多选模式 |
+| `saveAs` | 另存为 |
+| `toggleEdit` | 切换编辑模式 |
+| `printDoc` | 打印文档 |
+| `toggleSidebar` | 切换侧栏 |
+| `focusSearch` | 聚焦搜索 |
+| `copyRich` | 复制为富文本 |
+| `find` | 查找 |
+| `replace` | 替换 |
 
-### 商店清单：审核分级（0.9.92）
+系统与编辑器保留键不可绑定：`Mod-C` / `Mod-V` / `Mod-X` / `Mod-A` / `Mod-Z` / `Mod-Y` / `Mod-S`、
+`Tab`、`Escape`、`F5`、`F11`、`F12`。
 
-`plugins/manifest.json` 每条插件（含社区层）新增/明确的字段：
+---
+
+## 5. manifest 字段全表
+
+### 5.1 `plugin.json` 加载校验字段
+
+| 字段 | 类型 | 必须 | 说明 |
+|---|---|---|---|
+| `id` | string | 是 | 插件唯一标识（npm 包名形态） |
+| `name` | string | 是 | 显示名（清单条目的同名元数据优先） |
+| `version` | string | 是 | 语义化版本 |
+| `main` | string | 是 | 入口文件，相对插件目录；`renderer` / `prism-lang` / `locale-pack` 为 JS，`css-theme` 为 CSS。不得写绝对路径 |
+| `description` | string | 否 | 描述（清单条目的同名元数据优先） |
+| `badge` | string | 否 | `ai-reviewed` / `unreviewed` / `verified-pack`；由维护方在清单中填写，第三方插件保留默认值即可 |
+| `minApiVersion` | number | 否 | 要求的最低插件 API 版本；宿主不满足时拒绝加载并提示升级 |
+| `l2` | array | 否 | L2a 声明式扩展，见 §4 |
+| `type` | string | 否 | `renderer`（缺省值）/ `prism-lang` / `css-theme` / `locale-pack` |
+| `language` | string | `prism-lang` 必填 | Prism 语言 id，如 `rust` |
+| `aliases` | string[] | 否 | 语言别名，如 `["rs"]` |
+| `requires` | string[] | 否 | 需先加载的 Prism 组件 id，如 `["markup-templating"]` |
+| `scheme` | string | 否 | `css-theme` 建议值：`light` / `dark`，仅商店展示用 |
+| `generated` | object | 否 | 由上游生成包使用，形如 `{ source, version, path }`，用于溯源与重生成 |
+
+### 5.2 多语言字段
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| reviewed | boolean | **0.9.92 新增**。`true` = 已审核（`ai-reviewed` / `verified-pack`）；`false` = 未审核（自动收录的社区包、本地导入）。商店「未审核」筛选、质量排序、安装确认框都以它为准 |
-| badge | string | 展示徽标：`ai-reviewed`（AI/人工审核）/ `unreviewed`（未审核）/ `verified-pack`（官方向量生成包）。**0.9.92 起自动收录条目由 `community` 改判为 `unreviewed`** |
-| legacyBadge | string | 保留原徽标语义，目前只会是 `community`；用来区分「自动收录」与「本地导入」——两者都算 `unreviewed` |
-| weeklyDownloads | number | 周下载量（npm `downloads/point/last-week`）。缺失或 0 视为最低；商店卡片显示 `12k/周` |
-| scannedAt | string | 自动收录时间（UTC ISO8601） |
-| hashPending | boolean | 只在「跳过哈希的预览合并」（`--no-hash --apply`）时出现：条目缺 `sha256`，市场安装会被客户端拒绝，**正式收录不得带此字段** |
+| `nameEn` / `nameJa` / `nameZhTW` | string | 插件名的多语言版本，由作者填写 |
+| `descriptionEn` / `descriptionJa` / `descriptionZhTW` | string | 描述的多语言版本 |
 
-分级口径（D2 / D3）：
+取值顺序：简体中文界面直接使用 `name` / `description`；`en` / `ja` / `zh-TW` 界面先取作者填写的
+对应字段，缺失时使用构建期译文并标注「机翻」，再缺失则回落原文。由语言包插件引入的其它语言
+没有对应字段，一律回落英文。
 
-- **收录不筛**：达到下载量阈值即入库，未审核条目照常展示，只影响排序与安装提示；
-- **排序权重**：已审核 > 官方生成包（`verified-pack`）> 未审核；同档按 `weeklyDownloads` 降序，再按名称，保证翻页稳定；
-- **安装提示**：`reviewed: false` 的条目**每次**安装都弹确认框（来源、周下载量、未经审核、风险自担），取消即中止。
+### 5.3 `locale-pack` 专有字段
 
-收录工具 `tools/scan_market.py`（0.9.92 修复 P5 / P6）：
+| 字段 | 类型 | 必须 | 说明 |
+|---|---|---|---|
+| `locale` | string | 是 | 语言 id（`ko` / `pt-BR` …），不得占用 `zh-CN` / `zh-TW` / `en` |
+| `localeName` | string | 否 | 语言自称（`한국어` / `Français`），用于语言下拉框与商店类型标签；缺失时显示 `locale` |
 
-- 无 `--apply`：**只读**，一个字节都不写盘（`plugins/*.json` 哈希保持不变）；
-- 有 `--apply`：**并集合并**（union merge），只新增/刷新本次扫描到的条目，绝不删除、不重排、不整表重写；合并后条目数少于合并前时脚本直接拒绝写盘；
-- 429 / 5xx：按 `Retry-After` 指数退避 + 抖动重试，重试耗尽记 `[fail]` 并计入汇总，**不再静默 `[skip]`**；
-- 阈值默认 **5,000/周**（原 40,000 把 250 个候选压到 12 条）。
+### 5.4 展示与来源字段
 
-### 权限说明：当前是「知情同意」，不是沙箱
+以下字段不参与加载校验，但会写入商店清单并影响卡片与详情展示：
 
-现行机制对插件作者与用户都只有**告知与同意**作用，不提供技术隔离。
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `author` | string | 作者署名 |
+| `homepage` | string | 作者主页 |
+| `license` | string | SPDX 许可证标识 |
+| `repository` | string | 源码地址；GPL 类许可证要求对外可见源码时必填 |
+| `usage` | string | 用法说明，纯文本，可多行 |
+| `example` | string | 示例代码片段，纯文本，按原样展示，不解析、不执行 |
+| `css` | string | 需要一并注入的 CSS 文件，相对插件目录 |
+| `category` | string | `renderer` 专有：商店分类，由维护方在清单中维护 |
+| `conflicts` | string[] | `renderer` 专有：功能冲突标识，由维护方在清单中维护 |
+
+---
+
+## 6. 权限与限制
+
+### 6.1 权限声明是知情同意，不是沙箱
+
+现行机制对插件作者与用户只起告知与同意作用，不提供技术隔离。
 
 | 层面 | 实际做法 | 边界 |
 |---|---|---|
-| 清单哈希 | 市场安装必须带 SHA-256，安装前校验，不匹配即拒绝 | 只保证「拿到的是清单里那一个包」，不判断包本身是否可信 |
-| 安装提示 | `reviewed: false` 的条目每次安装都弹确认框（来源、周下载量、未经审核、风险自担） | 用户点击「继续」即视为知情 |
-| 审核分级 | `ai-reviewed` / `verified-pack` / `unreviewed` 三档，影响排序与提示 | 审核是**发布前的人工与脚本检查**，运行期不再复验 |
-| 本地导入 | 用户自选 zip / tgz，可无哈希，标记 `unreviewed` | 完全由用户自担 |
-| 执行隔离 | **无** | 插件与主界面同源同 window 执行 |
+| 清单哈希 | 市场安装必须带 SHA-256，安装前校验，不匹配即拒绝 | 只保证拿到的是清单登记的那一个包，不判断包本身是否可信 |
+| 安装提示 | 未审核条目每次安装都弹确认框（来源、周下载量、未经审核、风险自担） | 用户点击「继续」即视为知情 |
+| 审核分级 | `ai-reviewed` / `verified-pack` / `unreviewed` 三档，影响排序与提示 | 审核是发布前的检查，运行期不再复验 |
+| 本地导入 | 用户自选 zip / tgz，允许无哈希，标记为未审核 | 完全由用户自担 |
+| 执行隔离 | 无 | 插件与主界面同源同上下文执行 |
 
-技术依据（Tauri 2 未提供可区分「主应用调用」与「插件调用」的 ACL 维度，
-而且 app ACL 一旦启用即为全局开关，漏授一条命令应用即不可用），见 `docs/VERIFY_APP_COMMAND_ACL.md`。
-权限模型的后续演进（路径白名单、Worker 隔离等）见 `docs/DESIGN_PLUGIN_PERMISSIONS.md`。
+插件代码与主界面在同一执行上下文中运行，可访问 `window` / `document`，
+`zimin.invoke` 的白名单只约束经它发出的调用，不构成隔离。
+插件在技术上可以绕过白名单直接调用底层接口，宿主不对此做运行期拦截。
 
-因此：
+因此插件作者不得在文档或商店描述中声明插件「被沙箱限制」「无法访问文件」；
+用户在安装提示中看到的应当是真实风险，而不是安全承诺。
 
-- 插件作者**不得**在文档或商店描述中声称插件「被沙箱限制」「无法访问文件」；
-- 用户在安装提示中看到的是真实风险，而非虚假的安全承诺；
-- 「安装前确认」是这一机制的实际保护手段。
+### 6.2 内容安全策略对网络的限制
 
-## 开发与调试
+1.0.8 起应用声明了内容安全策略（Content Security Policy）。其中：
 
-1. **建立插件目录**：以下文件放在同一目录，目录名即插件 id（npm scoped 名 `@scope/name`
-   在磁盘上落为单层目录 `@scope__name`）。
-
-   ```
-   my-plugin/
-     plugin.json   必需
-     index.js      必需（main 指向它）
-     LICENSE       建议
-   ```
-
-2. **最小可运行示例**
-
-   ```json
-   {
-     "id": "my-plugin",
-     "name": "我的插件",
-     "version": "1.0.0",
-     "type": "renderer",
-     "main": "index.js",
-     "description": "一句话说明作用",
-     "minApiVersion": 1
-   }
-   ```
-
-   ```js
-   module.exports = function myPlugin(md) {
-     // 使用 markdown-it 公开 API，不要直接改 md.render 之外内部的私有结构
-     md.core.ruler.after('inline', 'my-rule', function (state) {
-       // …
-     })
-   }
-   ```
-
-3. **本地调试**：插件商店 → 从本地导入，选择插件目录打成的 zip（或 npm `.tgz`）。
-   导入即安装到插件目录，改完代码重新导入即可，无需重启。
-   单个插件加载失败不影响其它插件，失败原因在商店对应条目上显示。
-
-4. **安装目录**：桌面为数据目录下的 `plugins/<id>/`；安卓为应用私有目录
-   `/data/data/com.ziminculture.docreader/files/plugins/<id>/`（不可通过文件管理器直接访问）。
-
-5. **自检清单**：
-   - `plugin.json` 能被 JSON 解析，`id` / `version` / `main` 齐全；
-   - 入口能导出一个函数（renderer）或一个文案对象（locale-pack）；
-   - `main` 为相对路径，不要写绝对路径；
-   - 不依赖 Node.js 内置模块（`fs` / `path` / `process` 等），插件在 WebView 中执行；
-   - `description` 与 `descriptionEn` 均填写，未填写的条目在英文界面显示中文原文。
-
-## 发布流程
-
-市场单由维护方发布，第三方插件通过下面两条通道进入：
-
-| 通道 | 适用 | 做法 |
+| 指令 | 当前取值要点 | 对插件的影响 |
 |---|---|---|
-| npm 自动收录 | 已发布到 npm 的 markdown-it 生态包 | 周下载量达到阈值后由收录脚本并入清单，标记 `unreviewed` |
-| 提交审核 | 作者自研插件、语言包、主题 | 随提审材料提交包与说明，通过后带 SHA-256 进入清单 |
+| `connect-src` | `'self'`、`ipc:` 与本地协议，不含任意 `http(s)` 来源与通配 | `fetch` / `XMLHttpRequest` / `WebSocket` 访问外部地址被浏览器拒绝 |
+| `script-src` | 含 `'self'`、`blob:` 与 `'unsafe-eval'` | 插件以字符串代码形式执行依赖 `'unsafe-eval'`，该值保留 |
+| `img-src` / `media-src` | `'self'`、`data:`、`blob:` 与本地资源协议 | 文档图片不受影响 |
+| `frame-src` | `'self'` | 不能嵌入外部页面实现联网 |
 
-两种通道的共同要求：
+据此，插件**不能**通过网络获取远程资源。需要外部数据时，改为把数据随插件包一并分发。
 
-1. 包内必须含 `plugin.json`（或可合成该文件的 `package.json`），且 `main` 指向真实存在的入口；
-2. 清单条目必须带 SHA-256，缺失的市场安装会被客户端拒绝；
-3. 收录不删除既有条目；已下架的条目由维护方人工移除。
+网络受限不影响：读取本地文件、拉取插件商店清单与安装插件包、导出 PDF 等宿主功能，
+它们由宿主自身完成，不经过插件发起请求。
 
-清单地址与镜像规则见 `docs/PLUGIN_MIRROR.md`，审核标准见 `docs/PLUGIN_REVIEW.md`。
+### 6.3 不支持的用途
 
-### 变更日志
+当前 API 不支持以下用途，实现这些功能会被审核拒绝：
+
+| 用途 | 现状 |
+|---|---|
+| 读写任意文件 | 无文件系统 API；仅 `plugin_write_export` 可写单个文件到导出目录或指定目录 |
+| 访问剪贴板 | 无剪贴板 API |
+| 注入自定义界面 | 无界面注入 API；`css-theme` 仅能给 `.markdown-body` 前缀的样式 |
+| 发起外部网络请求 | 内容安全策略限制，见 6.2 |
+| 调用宿主内部命令 | `zimin.invoke` 白名单之外的命令立即被拒绝 |
+| 修改其它插件 | 无跨插件接口 |
+| 代码中调用 Tauri 内部接口 | 禁止：调用 `__TAURI_INTERNALS__` 一律拒绝收录，见 §8 |
+
+### 6.4 安全底线
+
+- 不得收集、上传用户文档内容；
+- 不得读取或修改用户数据目录以外的文件；
+- 不得动态下载并执行代码（内容安全策略与审核标准均禁止）；
+- 许可证为 GPL 类时，源码必须可公开获取，并在 `repository` 中给出地址。
+
+---
+
+## 7. 调试方法
+
+### 7.1 加载本地插件
+
+1. 把插件目录内的文件打成 zip，`plugin.json` 位于压缩包根层级；
+2. 打开「插件商店」→「从本地导入」→ 选择该 zip；
+3. 导入即安装到插件目录并立即生效，无需重启；重复导入同一 zip 会覆盖旧版本；
+4. 停止调试时在商店中停用或卸载该条目。
+
+### 7.2 查看错误
+
+加载失败按类型记录失败原因，并在商店对应条目上显示「加载失败：<原因>」。
+定位顺序：
+
+| 现象 | 常见原因 | 处理 |
+|---|---|---|
+| 商店显示「损坏的插件」 | `plugin.json` 不是合法 JSON | 用 JSON 校验器检查，注意结尾逗号与引号 |
+| 条目显示「不支持的类型：X」 | `type` 拼写错误 | 改为 `renderer` / `prism-lang` / `css-theme` / `locale-pack` |
+| 加载被拒并提示入口未导出函数 | `main` 指向的文件没有导出函数 | 检查导出形态，见 1.3 |
+| 渲染无变化、无报错 | 规则插入位置或判定条件不成立 | 打开 WebView 控制台，确认规则被调用 |
+| `prism-lang` 条目显示加载失败 | `requires` 引用的组件不存在 | 补全依赖或改用自包含组件 |
+| `locale-pack` 加载失败 | key 与应用文案完全无法对齐 | 对照应用内截图的文案键重写 |
+| 重新导入后行为未变 | 应用仍在使用旧目录 | 卸载后重新导入，或确认导入的是新 zip |
+
+单个插件加载失败不影响其它插件，也不阻断主渲染。
+启用插件的成功与失败计数可在插件系统的应用结果中读到（`loaded` / `total` / `failed`）。
+
+### 7.3 查看运行时日志
+
+插件运行期日志通过 `console` 输出。桌面端在应用窗口上使用开发者工具查看，
+日志不作持久化，重启后清空。
+
+### 7.4 自检清单
+
+- [ ] `plugin.json` 能被 JSON 解析，`id` / `name` / `version` / `main` 齐全；
+- [ ] `main` 为相对路径，且文件在 zip 内存在；
+- [ ] 入口导出函数（renderer）或文案对象（locale-pack）；
+- [ ] 未使用 Node.js 内置模块；
+- [ ] 未发起任何外部网络请求；
+- [ ] 未调用 `__TAURI_INTERNALS__` 或其它宿主内部接口；
+- [ ] `plugin.json` 与 `index.js` 位于 zip 根层级；
+- [ ] `name` 与 `description` 已填写，`nameEn` 与 `descriptionEn` 已填写；
+- [ ] 已在桌面端与安卓端各导入一次，渲染结果一致。
+
+---
+
+## 8. 投稿流程
+
+### 8.1 通道
+
+| 通道 | 适用 | 做法 | 审核状态 |
+|---|---|---|---|
+| npm 自动收录 | 已发布到 npm 的 markdown-it 生态包 | 周下载量达到阈值后由收录脚本并入清单 | `unreviewed` |
+| 提交审核 | 作者自研的渲染插件、语法高亮包、主题、语言包 | 向发布仓库提交拉取请求，附插件包与说明 | `ai-reviewed` 或 `verified-pack` |
+
+### 8.2 三条共同要求
+
+1. 包内必须包含 `plugin.json`（或可合成该文件的 `package.json`），且 `main` 指向真实存在的入口；
+2. 清单条目必须带完整 64 位 SHA-256，缺失时市场安装会被客户端拒绝；
+3. 收录不删除既有条目，下架由维护方人工执行。
+
+### 8.3 提交流程
+
+1. 在发布仓库 `plugins/packs/` 中放入插件包，文件名形如 `<id>-<version>-<sha8>.zip`，`sha8` 为 SHA-256 前 8 位；
+2. 在 `plugins/manifest.json` 的 `plugins` 数组中追加条目，填写 `id` / `name` / `version` / `type` / `description` / `author` / `license` / `sha256` / `download` / `sizeKb` 等字段；
+3. 提交拉取请求，说明插件用途、支持的插件类型、许可证与源码地址；
+4. 维护方审核后合并。
+
+清单结构、收录标准、版本规则与常见拒绝原因见 [插件商店清单规则](PLUGIN_STORE.md)，
+审核口径见 [插件审核报告](PLUGIN_REVIEW.md)，镜像配置见 [镜像规则](PLUGIN_MIRROR.md)。
+
+---
+
+## 9. 变更日志
 
 | 版本 | 变更 | 应用版本 |
 |---|---|---|
-| apiVersion 1 | 初版：L1 加载器 + L2a keymap + minApiVersion 校验 | 0.9.9 |
-| apiVersion 1（修订） | L2a 真正执行 app.<action>；热键支持 Alt/Mod--；市场安装强制 SHA-256 | 0.9.9-r3 |
-| apiVersion 1（修订） | `plugin.json` 增加 `type`（renderer/prism-lang/css-theme）与 `language`/`aliases`/`requires`/`scheme`/`generated`；新增两类由 `tools/pack_sync.py` 从 prismjs 1.29.0 生成的包；`badge` 增加 `verified-pack`；`settings.activeThemePack` 主题互斥 | 0.9.91 |
-| apiVersion 1（修订） | 清单增加 `reviewed`（true/false）、`legacyBadge`、`weeklyDownloads`、`scannedAt`；自动收录条目 `badge` 由 `community` 改判 `unreviewed`；`tools/scan_market.py` 改为「默认只读 + `--apply` 并集合并 + 429 退避重试」，阈值 5,000/周 | 0.9.92 |
-| apiVersion 1（修订） | 新增 `type: "locale-pack"`（`locale`/`localeName`）；`plugin.json` 与清单条目增加 `nameEn`/`nameJa`/`nameZhTW`/`descriptionEn`/`descriptionJa`/`descriptionZhTW`；机翻缓存由 `tools/gen_plugin_i18n.mjs` 构建期生成，界面标「机翻」 | 1.0.7 |
-| apiVersion 1（修订） | 文档补充：四种类型的适用面与 `type` 归一规则；`zimin.invoke` 白名单表（仅 `plugin_write_export`，64 MB 上限）；`plugin.json` 补充字段表（`author`/`homepage`/`license`/`repository`/`usage`/`example`/`css`）；权限说明（知情同意，非沙箱）；开发调试与发布流程。**无接口变更** | 1.0.7 |
+| apiVersion 1 | 初版：L1 加载器、L2a keymap、`minApiVersion` 校验 | 0.9.9 |
+| apiVersion 1（修订） | L2a 执行内置命令；热键支持 `Alt` 与 `Mod--`；市场安装强制 SHA-256 | 0.9.9-r3 |
+| apiVersion 1（修订） | `plugin.json` 增加 `type`（renderer / prism-lang / css-theme）与 `language` / `aliases` / `requires` / `scheme` / `generated`；`badge` 增加 `verified-pack`；主题包互斥 | 0.9.91 |
+| apiVersion 1（修订） | 清单增加 `reviewed` / `legacyBadge` / `weeklyDownloads` / `scannedAt`；自动收录条目由 `community` 改判 `unreviewed`；收录阈值 5,000/周 | 0.9.92 |
+| apiVersion 1（修订） | 新增 `type: "locale-pack"`（`locale` / `localeName`）；增加 `nameEn` / `nameJa` / `nameZhTW` / `descriptionEn` / `descriptionJa` / `descriptionZhTW`；构建期机翻并标注「机翻」 | 1.0.7 |
+| apiVersion 1（修订） | 文档重写为开发教程：五分钟上手（可运行示例与实测输出）、四种类型的写法与加载语义、`zimin` 与白名单、L2 十三条内置命令、字段全表、权限与内容安全策略限制、调试与投稿流程。**无接口变更** | 1.0.8 |
