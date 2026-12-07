@@ -1,6 +1,6 @@
 {
- "version": "20261207.d9556a39",
- "updatedAt": "2026-12-07T08:02:42Z",
+ "version": "20261207.aaa6c26f",
+ "updatedAt": "2026-12-07T08:08:10Z",
  "plugins": [
   {
    "id": "@vscode/markdown-it-katex",
@@ -9298,11 +9298,14 @@
    "source": "market",
    "badge": "verified-pack",
    "category": "内容组织",
-   "download": "https://github.com/fstoer-a/plugin-ja-locale/archive/refs/tags/v1.0.0.zip",
+   "download": "https://raw.githubusercontent.com/fstoer-a/zimin-reader-release/main/plugins/packs/locale-pack-ja-1.0.0-a90b27d0.zip",
    "homepage": "https://github.com/fstoer-a/plugin-ja-locale",
-   "sizeKb": 80,
+   "sizeKb": 25,
    "deps": [],
-   "minApiVersion": 1
+   "minApiVersion": 1,
+   "sha256": "a90b27d006cb28f61bda94d8d34c18b7981fd7aaa23839f77c87a1d1ad2a20de",
+   "reviewed": true,
+   "weeklyDownloads": 0
   },
   {
    "id": "markdown-it-inline-mark",
