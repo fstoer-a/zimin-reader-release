@@ -1,6 +1,6 @@
 {
- "version": "20261207.63ae7eb5",
- "updatedAt": "2026-12-07T08:44:04Z",
+ "version": "20261207.8c404b7a",
+ "updatedAt": "2026-12-07T08:48:11Z",
  "plugins": [
   {
    "id": "@vscode/markdown-it-katex",
@@ -9370,7 +9370,7 @@
   {
    "id": "markdown-it-inline-kbd",
    "name": "快捷键标注",
-   "version": "1.0.1",
+   "version": "1.0.4",
    "type": "renderer",
    "main": "index.js",
    "description": "用 ++Ctrl+S++ 渲染成键帽样式，写操作说明、快捷键清单时不必手写 <kbd>。",
@@ -9390,9 +9390,9 @@
    "descriptionEn": "Render ++Ctrl+S++ as a key cap instead of writing <kbd> by hand.",
    "descriptionJa": "++Ctrl+S++ をキーキャップ表示で描画します。<kbd> を手書きする必要はありません。",
    "descriptionZhTW": "用 ++Ctrl+S++ 渲染成鍵帽樣式，寫操作說明時不必手寫 <kbd>。",
-   "sha256": "1a1f41a7b037f60baee05aa404ccf3b2b04a834e65acf0f2a494d86627a2424b",
-   "download": "https://raw.githubusercontent.com/fstoer-a/zimin-reader-release/main/plugins/packs/markdown-it-inline-kbd-1.0.1-1a1f41a7.zip",
-   "sizeKb": 8,
+   "sha256": "b612493b5f3068067a5b800f5d6f3256faefe1910d6eac4d446ee011cfba3409",
+   "download": "https://raw.githubusercontent.com/fstoer-a/zimin-reader-release/main/plugins/packs/markdown-it-inline-kbd-1.0.4-b612493b.zip",
+   "sizeKb": 9,
    "weeklyDownloads": 0
   },
   {
