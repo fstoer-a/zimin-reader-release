@@ -1,6 +1,6 @@
 {
- "version": "20261207.eaeb9683",
- "updatedAt": "2026-12-07T08:42:35Z",
+ "version": "20261207.63ae7eb5",
+ "updatedAt": "2026-12-07T08:44:04Z",
  "plugins": [
   {
    "id": "@vscode/markdown-it-katex",
@@ -9340,10 +9340,10 @@
   {
    "id": "markdown-it-inline-sub-sup",
    "name": "上下标",
-   "version": "1.0.0",
+   "version": "1.0.1",
    "type": "renderer",
    "main": "index.js",
-   "description": "~下标~ 与 ^上标^ 一次装齐，写化学式、脚注编号、数学指数都方便；~~删除线~~ 不受影响。",
+   "description": "~下标~ 与 ^上标^ 一次装齐；~ 单独一个才生效，~~删除线~~ 不受影响。",
    "author": "fstoer",
    "license": "GPL-2.0-or-later",
    "minApiVersion": 1,
@@ -9363,7 +9363,7 @@
    "descriptionJa": "~下付き~ と ^上付き^ をまとめて使えます。~~打ち消し線~~ には影響しません。",
    "descriptionZhTW": "~下標~ 與 ^上標^ 一次裝齊，適合化學式與數學指數；~~刪除線~~ 不受影響。",
    "sha256": "71a86729f0f86aaa38a32fc7d908a7cb8113c06c63d441cc2f783309ee604310",
-   "download": "https://raw.githubusercontent.com/fstoer-a/zimin-reader-release/main/plugins/packs/markdown-it-inline-sub-sup-1.0.0-71a86729.zip",
+   "download": "https://raw.githubusercontent.com/fstoer-a/zimin-reader-release/main/plugins/packs/markdown-it-inline-sub-sup-1.0.1-71a86729.zip",
    "sizeKb": 8,
    "weeklyDownloads": 0
   },
