@@ -1,6 +1,8 @@
 # 插件审核报告（0.9.0 首批）
 
 审核时间：2026-11-15
+
+> 范围说明（2026-12-07）：本文只覆盖 **20 个 AI 审核插件**。清单中其余条目由 `tools/scan_market.py` 自动收录（npm 周下载量达标即入库），**未人工审核但已带 SHA-256**（收录时计算），可在风险提示后安装。另有一批由 `tools/pack_sync.py`、`tools/pack_renderer.py` 从固定上游版本生成的 `verified-pack`，可复现生成、哈希随清单。
 审核工具：tools/_plugin_audit_raw.json（元数据体检 + 源码扫描）
 候选池：npm 关键词 markdown-it 下载量与知名度 TOP 30，过滤明显不适配阅读器场景后取 20 个
 
