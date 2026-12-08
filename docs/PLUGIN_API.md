@@ -1,10 +1,10 @@
-# 插件开发手册（apiVersion 1）
+# 插件开发手册（apiVersion 2）
 
-> 适用版本：1.0.8 ｜ 面向外部插件作者
+> 适用版本：1.0.9 ｜ 面向外部插件作者
 > 本文档是插件 API 的契约与开发教程。修改 `zimin.*` 或 `plugin.json` schema 前必须先改本文档。
 >
 > 阅读路径：§1 五分钟上手 ｜ §2 插件类型 ｜ §3 API 参考 ｜ §4 L2 声明式扩展 ｜ §5 清单字段全表 ｜
-> §6 权限与限制（投稿前必读） ｜ §7 调试 ｜ §8 投稿流程 ｜ §9 变更日志
+> §6 权限与限制（投稿前必读） ｜ §7 调试与工具 ｜ §8 投稿流程 ｜ §9 变更日志
 
 ---
 
@@ -16,7 +16,7 @@
 4. [L2 声明式扩展](#4-l2-声明式扩展)
 5. [manifest 字段全表](#5-manifest-字段全表)
 6. [权限与限制](#6-权限与限制)
-7. [调试方法](#7-调试方法)
+7. [调试与工具](#7-调试与工具)
 8. [投稿流程](#8-投稿流程)
 9. [变更日志](#9-变更日志)
 
@@ -104,7 +104,7 @@ module.exports = function highlightMarkPlugin(md) {
 };
 ```
 
-入口文件的三种导出形态均受支持：
+入口文件的导出形态如下，均受支持：
 
 | 形态 | 写法 | 说明 |
 |---|---|---|
@@ -112,8 +112,11 @@ module.exports = function highlightMarkPlugin(md) {
 | CJS 默认导出对象 | `module.exports = { default: fn }` | 兼容 Babel 产物 |
 | 包导出对象 | `module.exports = { full / bare / light }` | 兼容 markdown-it-emoji v3 一类多入口包，按 full 取用 |
 | ESM 默认导出 | `export default function (md) {}` | 入口文件按 ES module 解析时使用 |
+| 对象 + 钩子 | `module.exports = { install: fn, blocks, afterRender }` | 见 2.1.1；除 `blocks` / `afterRender` 外**只能有一个函数**，宿主按它取插件函数 |
 
-导出对象不是函数时，插件加载被拒绝并报「入口未导出函数」。
+对象形态的取值顺序：`default` → `full` / `bare` / `light` → 除 `blocks` / `afterRender` 之外的唯一函数。
+对象里除钩子外有多个函数时，插件函数无法确定：含钩子时按「只有钩子」加载且不报错，
+不含钩子时加载被拒绝并报「入口未导出函数」。
 
 ### 1.4 验证结果
 
@@ -170,6 +173,194 @@ module.exports = function highlightMarkPlugin(md) {
 ```json
 { "id": "my-renderer", "type": "renderer", "main": "index.js", "css": "style.css" }
 ```
+
+#### 2.1.1 渲染钩子（apiVersion 2 新增）
+
+入口除了导出 markdown-it 插件函数，还可以导出对象，声明下面两类钩子（也可以同时导出插件函数）：
+
+```js
+module.exports = {
+  // ① 自定义代码块渲染器：```mychart 代码块交给它渲染
+  blocks: {
+    mychart: function (info, body) {
+      return '<div class="mychart">' + body + '</div>';
+    },
+  },
+  // ② 渲染后钩子：拿到已渲染的 HTML 与文档元信息，返回改写后的 HTML
+  afterRender: function (html, meta) {
+    return html.replace('<h1', '<h1 data-plugin="demo"');
+  },
+};
+```
+
+| 钩子 | 签名 | 说明 |
+|---|---|---|
+| `blocks` | `(info, body) => string` | `info` 是代码块 info 全文，`body` 是代码正文。仅当 info 的第一个词等于表里的键名时调用；返回字符串 HTML 直接插入，返回 `null` / 非字符串 / 抛错都回退默认代码块渲染 |
+| `afterRender` | `(html, meta) => string` | 多个插件按**加载顺序**链式调用（前一个的返回值是后一个的输入）；返回非字符串则跳过该插件、保留上一次的 HTML。阅读态与编辑器预览都生效 |
+
+**文档元信息**：`meta` 与 `zimin.doc` 是同一份只读快照——当前打开文档为
+`{ title, path, dir, sizeBytes, wordCount, charCount, lineCount }`，未打开文档时为 `null`。
+快照**不含正文**，只给统计量；`wordCount` 与状态栏同口径（渲染后纯文本去空白后的字符数）。
+
+**返回值与失败处理**：
+
+| 情况 | `blocks` | `afterRender` |
+|---|---|---|
+| 返回字符串 | 作为该代码块的 HTML 插入 | 作为下一个插件的输入，最终结果再消毒 |
+| 返回 `null` 或非字符串 | 回退默认代码块渲染 | 跳过该插件，保留上一次 HTML |
+| 抛错 | 回退默认代码块渲染，控制台记一条警告 | 跳过该插件，保留上一次 HTML |
+| 超时（> 500ms） | 回退默认代码块渲染，**停用该钩子**并在商店记一条错误 | 保留上一次 HTML，**停用该钩子**并在商店记一条错误 |
+
+**匹配与优先级**：
+
+- `blocks` 的键与代码块 info 的**第一个词**比对，**区分大小写**（`DocStat` 与 `docstat` 不是同一个键）；
+- 插件声明的块名优先于内置占位渲染：声明 `mermaid` 会覆盖内置的 Mermaid 占位；
+- 多个插件声明同一个键名时**先加载的先得**，后加载的不覆盖，并在商店记一条冲突说明（`plugin.error.blockConflict`）。
+
+**超时的实现边界**：
+
+上限为 500ms，但打断发生在**循环**上：宿主在加载期把 CJS 入口里的 `while` / `for` / `for-in` / `for-of`
+循环头改写成带 deadline 检查的形式，每轮检查一次；超时抛哨兵错误，按上表的「超时」处理。
+
+| 写法 | 是否被守卫 |
+|---|---|
+| `while (cond) { … }` | 是：条件求值前检查 |
+| `for (a; b; c) { … }` | 是：`c` 求值前检查 |
+| `for (x of xs) { … }`、`for (k in o) { … }`（带花括号块体） | 是：块体首行检查 |
+| 同上但单语句体（无花括号） | 否 |
+| 无限递归、`await` 挂起、单次超长调用 | 否：一直占用主线程，直到函数返回后才按墙钟判定为超时 |
+| ESM 入口（`export default`） | 否：含 `export` 语法无法原地改写，只有返回后的墙钟兜底 |
+
+改写结果先做编译校验，编译不过则退回未改写源码（行为与 1.0.8 一致，但也没有守卫）。
+守卫只在钩子调用期间生效：普通 markdown-it 渲染规则里的循环不受影响。
+
+**输出消毒**：钩子返回的 HTML 与正文走同一套消毒——`<script>` / `<iframe>` / `<object>` / `<embed>` /
+`<form>` / `<base>` / `<meta>` / `<link>` / `<style>` 整节点移除，`on*` 事件属性与 `srcdoc` 去掉，
+`href` / `src` / `xlink:href` 取值为 `javascript:` / `vbscript:` / `data:text/html` 时去掉；
+`class` 与内联 `style` 保留。消毒在 `afterRender` 链之后执行，钩子无法放行被拦截的标签。
+
+**生效范围**：`afterRender` 在所有经 `markdown.ts` 的渲染出口生效——阅读态、编辑器预览、
+大文档分段渲染的**每一片**、打印、HTML 导出、富文本复制、历史版本预览。
+分段渲染时钩子对每一片各调用一次，因此钩子必须对片段安全：幂等，且不依赖整篇结构
+（例如不统计全文标题数、不包裹整篇容器）。
+
+#### 2.1.2 完整示例：高亮标记 + 文档统计
+
+下面这个插件同时用到行内规则、`blocks` 与 `afterRender`，导入后三处效果可分别验证。
+目录由 `plugin.json`、`index.js` 与 `LICENSE` 三个文件构成（许可证全文略）。
+
+`plugin.json`：
+
+```json
+{
+  "id": "example-plugin",
+  "name": "高亮标记示例",
+  "nameEn": "Highlight mark example",
+  "nameJa": "ハイライトマークの例",
+  "nameZhTW": "高亮標記範例",
+  "version": "1.0.0",
+  "type": "renderer",
+  "main": "index.js",
+  "description": "把 ==文字== 渲染为高亮标记，并演示 apiVersion 2 的 blocks 与 afterRender 钩子。",
+  "descriptionEn": "Renders ==text== as a highlight mark and demonstrates the apiVersion 2 blocks and afterRender hooks.",
+  "descriptionJa": "==テキスト== をハイライト表示にし、apiVersion 2 の blocks と afterRender フックを示す。",
+  "descriptionZhTW": "把 ==文字== 轉為高亮標記，並示範 apiVersion 2 的 blocks 與 afterRender 鉤子。",
+  "author": "zimin",
+  "license": "MIT",
+  "minApiVersion": 2
+}
+```
+
+`index.js`：
+
+```js
+/**
+ * example-plugin：apiVersion 2 的完整示例（renderer）。
+ *
+ * 三件事：
+ *  ① 行内规则：==文字== → <mark>文字</mark>；
+ *  ② blocks：docstat 代码块 → 用 zimin.doc 渲染当前文档的统计；
+ *  ③ afterRender：为 <img> 补 loading="lazy"（幂等，对分段渲染的每一片都成立）。
+ *
+ * 导出对象里除 blocks / afterRender 之外只有一个函数 install，宿主据此认定插件函数；
+ * 若再放一个函数，宿主无法确定插件函数，只会按钩子加载（不报错）。
+ */
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+module.exports = {
+  install: function examplePlugin(md) {
+    md.inline.ruler.before('emphasis', 'example_highlight', function (state, silent) {
+      var pos = state.pos;
+      var src = state.src;
+      if (src.charCodeAt(pos) !== 0x3d || src.charCodeAt(pos + 1) !== 0x3d) return false;
+
+      var end = pos + 2;
+      while (end < src.length) {
+        // 反斜杠转义的下一个字符跳过不判定
+        if (src.charCodeAt(end) === 0x5c) {
+          end += 2;
+          continue;
+        }
+        if (src.charCodeAt(end) === 0x3d && src.charCodeAt(end + 1) === 0x3d) {
+          var text = src.slice(pos + 2, end);
+          if (text.trim() === '') return false;
+          if (silent) return true;
+
+          state.push('example_highlight_open', 'mark', 1).markup = '==';
+          state.push('text', '', 0).content = text;
+          state.push('example_highlight_close', 'mark', -1).markup = '==';
+          state.pos = end + 2;
+          return true;
+        }
+        end++;
+      }
+      return false;
+    });
+  },
+
+  blocks: {
+    // docstat 命中 info 的第一个词（区分大小写）；body 为代码块正文，本示例不使用。
+    docstat: function (info, body) {
+      var doc = zimin.doc; // 只读快照，每次现取；未打开文档时为 null
+      if (!doc) return '<pre class="docstat">未打开文档</pre>';
+      var rows = [
+        ['标题', doc.title],
+        ['字数', String(doc.wordCount)],
+        ['字符', String(doc.charCount)],
+        ['行数', String(doc.lineCount)]
+      ];
+      var html = '<table class="docstat"><tbody>';
+      for (var i = 0; i < rows.length; i++) {
+        html += '<tr><th>' + escapeHtml(rows[i][0]) + '</th><td>' + escapeHtml(rows[i][1]) + '</td></tr>';
+      }
+      return html + '</tbody></table>';
+    }
+  },
+
+  afterRender: function (html, meta) {
+    return html.replace(/<img(?![^>]*\bloading=)/g, '<img loading="lazy"');
+  }
+};
+```
+
+实测输出（markdown-it 14.x，与宿主同版本）：
+
+| 输入 | 输出 |
+|---|---|
+| `正文 ==高亮== 与 **粗体**。` | `<p>正文 <mark>高亮</mark> 与 <strong>粗体</strong>。</p>` |
+| `docstat` 代码块（已打开文档） | `<table class="docstat">…</table>`，四行依次为标题、字数、字符、行数 |
+| `docstat` 代码块（未打开文档） | `<pre class="docstat">未打开文档</pre>` |
+| `<img src="a.png">` 经 `afterRender` | `<img loading="lazy" src="a.png">`，连续执行两次结果不变 |
+
+markdown 图片语法由内置渲染规则补 `loading="lazy"`；示例中的 `afterRender` 处理的是文档里直接书写的
+`<img>` 标签，两者不重复。
 
 ### 2.2 `prism-lang`
 
@@ -256,8 +447,9 @@ module.exports = {
 
 | 成员 | 类型 | 说明 |
 |---|---|---|
-| `zimin.apiVersion` | number | 当前值 `1`。插件在 `plugin.json` 用 `minApiVersion` 声明所需最低版本，宿主版本更高时忽略该项声明 |
+| `zimin.apiVersion` | number | 当前值 `2`（1.0.9 起）。插件在 `plugin.json` 用 `minApiVersion` 声明所需最低版本，宿主版本更高时忽略该项声明；`minApiVersion: 1` 的旧插件照常加载 |
 | `zimin.invoke` | function | `invoke(command, args?): Promise<unknown>`，受白名单约束，见 3.2 |
+| `zimin.doc` | getter | 当前打开文档的只读快照（见 2.1.1 的「文档元信息」）；**每次读取现取**，未打开文档时返回 `null` |
 
 ### 3.2 `zimin.invoke` 白名单
 
@@ -470,7 +662,7 @@ L2a 允许在 `plugin.json` 中声明热键，无需编写代码。仅 `renderer
 
 ---
 
-## 7. 调试方法
+## 7. 调试与工具
 
 ### 7.1 加载本地插件
 
@@ -504,6 +696,12 @@ L2a 允许在 `plugin.json` 中声明热键，无需编写代码。仅 `renderer
 
 ### 7.4 自检清单
 
+先跑一遍静态校验，本节能自动判定的项由脚本覆盖：
+
+```
+node tools/check-plugin.mjs <插件目录>
+```
+
 - [ ] `plugin.json` 能被 JSON 解析，`id` / `name` / `version` / `main` 齐全；
 - [ ] `main` 为相对路径，且文件在 zip 内存在；
 - [ ] 入口导出函数（renderer）或文案对象（locale-pack）；
@@ -513,6 +711,72 @@ L2a 允许在 `plugin.json` 中声明热键，无需编写代码。仅 `renderer
 - [ ] `plugin.json` 与 `index.js` 位于 zip 根层级；
 - [ ] `name` 与 `description` 已填写，`nameEn` 与 `descriptionEn` 已填写；
 - [ ] 已在桌面端与安卓端各导入一次，渲染结果一致。
+
+### 7.5 脚手架与静态校验
+
+插件目录结构与加载校验规则分散在本文多个小节，两个脚本把这些规则固化下来。
+两者都在应用源码仓运行，只依赖 Node.js（18 及以上），无需安装额外依赖。
+
+#### 7.5.1 生成骨架 `tools/new-plugin.mjs`
+
+```
+node tools/new-plugin.mjs <插件id> [--type renderer|prism-lang|css-theme|locale-pack|exporter]
+                          [--out 父目录] [--force]
+```
+
+生成 `<插件id>/` 目录：
+
+| 文件 | 内容 |
+|---|---|
+| `plugin.json` | `id` / `version` / `type` / `main` / `minApiVersion: 1` 已填好，四语字段为 `TODO:` 占位 |
+| 入口文件 | `renderer` / `prism-lang` / `locale-pack` 为 `index.js`；`css-theme` 为 `theme.css`，`main` 指向 CSS |
+| `README.md` | 改动点、本地调试步骤、投稿流程 |
+
+- `renderer` 模板已实现 `==文字==` → `<mark>文字</mark>`，导入即生效；
+- 其余类型给出可加载的最小实现：`prism-lang` 注册一门极简语言，`locale-pack` 以三个内置 key 起头，
+  `css-theme` 给一份深色配色；按文件内注释替换为真实实现；
+- `exporter` 类型尚未在宿主落地，只生成目录骨架与说明；
+- 生成结束会打印下一步：改哪个文件、如何自检、如何打包与投稿。
+
+四语字段（`nameEn` / `nameJa` / `nameZhTW` 与 `descriptionEn` / `descriptionJa` / `descriptionZhTW`）
+是投稿必填项，`TODO:` 占位必须替换；`plugin.json` 与入口文件必须位于 zip 根层级。
+
+#### 7.5.2 静态校验 `tools/check-plugin.mjs`
+
+```
+node tools/check-plugin.mjs <插件目录 | plugin.json 路径> [--api-version N] [--json] [--strict]
+```
+
+| # | 检查 | 级别 |
+|---|---|---|
+| 1 | `plugin.json` 存在且可解析，语法错误给出行号与列号 | 错误 |
+| 2 | 必填字段 `id` / `name` / `version` / `main` | 错误 |
+| 3 | `id` 为 npm 包名形态，不含 `..`、冒号或路径分隔符前缀 | 错误 |
+| 4 | `version` 为语义化版本 | 错误 |
+| 5 | `type` 为受支持类型（大小写与前后空格不敏感）；缺失时告警并按 `renderer` 处理 | 错误 |
+| 6 | `main` 为相对路径、不含 `..`、指向的文件存在；`css-theme` 的 `main` 指向 CSS | 错误 |
+| 7 | `css` 字段声明的文件存在 | 错误 |
+| 8 | `minApiVersion` 为数字且不大于当前 apiVersion | 错误 |
+| 9 | 四语字段缺失、或仍是 `TODO:` 占位 | 告警 |
+| 10 | 源码出现 `__TAURI_INTERNALS__` / `document.cookie` / `fetch(` | 高危 |
+| 11 | 源码出现 `XMLHttpRequest` / `WebSocket` / `eval(` / `new Function(` / `child_process` / Node 内置模块引用 | 告警 |
+| 12 | `prism-lang` 的 `language`；`locale-pack` 的 `locale` 形态与内置语言占用 | 错误 |
+| 13 | 入口未见导出语句（`renderer` / `prism-lang` / `locale-pack`） | 告警 |
+
+扫描前剥离注释：注释里出现的 `fetch` 一类字样不计为命中。
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 通过：没有错误与高危，告警不影响结果 |
+| 1 | 有错误或高危 |
+| 2 | 参数或环境问题，例如目录不存在 |
+
+- `--strict`：告警同样计为未通过，适合投稿前最后一次自检；
+- `--json`：输出 `{ ok, target, apiVersion, apiVersionSource, counts, items }`，便于接入持续集成；
+- 当前 apiVersion 默认从 `src/core/pluginLoader.ts` 读取，`--api-version N` 可覆盖。
+
+校验对象是插件目录，不含压缩包结构：zip 内是否多一层目录、哈希是否与清单一致，
+仍需打包后人工确认。
 
 ---
 
@@ -533,10 +797,11 @@ L2a 允许在 `plugin.json` 中声明热键，无需编写代码。仅 `renderer
 
 ### 8.3 提交流程
 
-1. 在发布仓库 `plugins/packs/` 中放入插件包，文件名形如 `<id>-<version>-<sha8>.zip`，`sha8` 为 SHA-256 前 8 位；
-2. 在 `plugins/manifest.json` 的 `plugins` 数组中追加条目，填写 `id` / `name` / `version` / `type` / `description` / `author` / `license` / `sha256` / `download` / `sizeKb` 等字段；
-3. 提交拉取请求，说明插件用途、支持的插件类型、许可证与源码地址；
-4. 维护方审核后合并。
+1. 运行 `node tools/check-plugin.mjs <插件目录>` 自检（见 7.5.2），通过后再打包；
+2. 在发布仓库 `plugins/packs/` 中放入插件包，文件名形如 `<id>-<version>-<sha8>.zip`，`sha8` 为 SHA-256 前 8 位；
+3. 在 `plugins/manifest.json` 的 `plugins` 数组中追加条目，填写 `id` / `name` / `version` / `type` / `description` / `author` / `license` / `sha256` / `download` / `sizeKb` 等字段；
+4. 提交拉取请求，说明插件用途、支持的插件类型、许可证与源码地址；
+5. 维护方审核后合并。
 
 清单结构、收录标准、版本规则与常见拒绝原因见 [插件商店清单规则](PLUGIN_STORE.md)，
 审核口径见 [插件审核报告](PLUGIN_REVIEW.md)，镜像配置见 [镜像规则](PLUGIN_MIRROR.md)。
@@ -553,3 +818,5 @@ L2a 允许在 `plugin.json` 中声明热键，无需编写代码。仅 `renderer
 | apiVersion 1（修订） | 清单增加 `reviewed` / `legacyBadge` / `weeklyDownloads` / `scannedAt`；自动收录条目由 `community` 改判 `unreviewed`；收录阈值 5,000/周 | 0.9.92 |
 | apiVersion 1（修订） | 新增 `type: "locale-pack"`（`locale` / `localeName`）；增加 `nameEn` / `nameJa` / `nameZhTW` / `descriptionEn` / `descriptionJa` / `descriptionZhTW`；构建期机翻并标注「机翻」 | 1.0.7 |
 | apiVersion 1（修订） | 文档重写为开发教程：五分钟上手（可运行示例与实测输出）、四种类型的写法与加载语义、`zimin` 与白名单、L2 十三条内置命令、字段全表、权限与内容安全策略限制、调试与投稿流程。**无接口变更** | 1.0.8 |
+| **apiVersion 2** | `renderer` 新增 `blocks`（自定义代码块渲染器）与 `afterRender`（渲染后钩子）；新增只读文档快照 `zimin.doc`；钩子单次执行 500ms 超时保护、同名 block 先加载先得。**向后兼容**：`minApiVersion: 1` 的旧插件照常加载 | 1.0.9 |
+| apiVersion 2（文档修订） | 补齐钩子的返回值与失败处理、块名匹配与优先级、超时守卫的覆盖边界（只覆盖循环、ESM 入口无守卫）、输出消毒口径、`afterRender` 在分段渲染下逐片调用；新增 §2.1.2 完整示例与 §7.5 脚手架 / 静态校验工具。**无接口变更** | 1.0.9 |
