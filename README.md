@@ -11,11 +11,13 @@
 ## 下载与安装
 
 安装包发布在 [Releases](https://github.com/fstoer-a/zimin-reader-release/releases) 页面。
+当前版本号、安装包文件名与下载地址以更新清单 [`latest.json`](https://github.com/fstoer-a/zimin-reader-release/releases/latest/download/latest.json)
+的 `version` 与 `platforms` 字段为准；本文件不写死版本号，避免发版时漏更新。
 
 | 平台 | 安装包 | 说明 |
 |---|---|---|
-| Windows 10 / 11（x64） | `doc-reader_1.0.8_x64-setup.exe` | 安装式分发包，支持应用内更新 |
-| Android 8.0 及以上（arm64） | `doc-reader_1.0.8_aarch64.apk` | 侧载安装，支持应用内检查更新 |
+| Windows 10 / 11（x64） | `doc-reader_<version>_x64-setup.exe`（见 `latest.json` 的 `platforms["windows-x86_64"].url`） | 安装式分发包，支持应用内更新 |
+| Android 8.0 及以上（arm64） | `doc-reader_<version>_aarch64.apk`（见 `latest.json` 的 `platforms["android-aarch64"].url`） | 侧载安装，支持应用内检查更新 |
 
 ### Windows
 
@@ -34,38 +36,59 @@
 
 ### 安装包校验
 
-每个安装包的 MD5 与 SHA-256 写在对应版本说明末尾的「校验」一节，并汇总在
-[安装包校验](docs/INSTALL_VERIFY.md)。安装前比对哈希，并对安装包做病毒扫描。
-
-> 应用内更新另有一层校验：每个安装包在更新清单中附带 SHA-256 与签名信息，可对照 `latest.json` 自行校验。
+当前版本的安装包 SHA-256 写在 `latest.json` 各平台的 `sha256` 字段；桌面端另带 minisign 签名
+（`signature` 字段），应用内更新据此校验。历史版本的 MD5 与 SHA-256 记录在各 Release 说明末尾的
+「校验」一节；校验方法见 [安装包校验](docs/INSTALL_VERIFY.md)。安装前比对哈希，并对安装包做病毒扫描。
 
 ---
 
 ## 当前版本
 
-当前版本：**1.0.8**（2026-12-07 发布）
+当前版本号以更新清单 [`latest.json`](https://github.com/fstoer-a/zimin-reader-release/releases/latest/download/latest.json)
+的 `version` 字段为准，本文件不写死版本号。
 
 | 渠道 | 地址 |
 |---|---|
 | 最新正式版 | [Releases](https://github.com/fstoer-a/zimin-reader-release/releases/latest) |
 | 更新清单 | [`latest.json`](https://github.com/fstoer-a/zimin-reader-release/releases/latest/download/latest.json) |
-| 安装包校验 | [安装包校验](docs/INSTALL_VERIFY.md) |
-| 历史版本 | [全部 Releases](https://github.com/fstoer-a/zimin-reader-release/releases) |
+| 安装包校验值 | `latest.json` 的 `platforms.*.sha256` |
+| 历史版本与更新说明 | [全部 Releases](https://github.com/fstoer-a/zimin-reader-release/releases) |
 
-`latest.json` 是应用内更新检查的唯一数据源，包含版本号、发布日期、更新说明，以及各平台的下载地址、
-SHA-256 与签名。应用启动后静默检查该文件，发现新版本时在「关于」处提示。
+`latest.json` 是应用内更新检查的唯一数据源，包含版本号、发布日期、更新说明（`notes`），
+以及各平台的下载地址（`url`）、SHA-256（`sha256`）与签名（`signature`）。
+应用启动后静默检查该文件，发现新版本时在「关于」处提示。
 
-1.0.8 的变更集中在界面语言、插件生态与安全策略：
+字段示例（实际值以 Releases 上发布的文件为准）：
 
-- 界面语言：内置语言调整为简体中文、繁體中文、English 三种；日本語改由语言包插件提供，
-  升级后界面语言为日语的用户显示英文，安装「日本語 ロケールパック」并选择后恢复，原设置值保留；
-- 插件：`Markdown → DOCX 导出` 改为随应用内置、不可卸载（仍可停用），被删除时启动后自动恢复；
-  商店新增高亮标记、上下标、快捷键样式、注音四个渲染类插件；
-- 安全：新增内容安全策略，禁止应用内脚本向外部地址发起请求，文档图片、插件加载、PDF 导出不受影响；
-- 安卓：内置说明文档按版本更新（更新前保留备份），文件管理授权返回应用后自动重新检测，支持删除文件与文件夹；
-- 修复：桌面端自动更新后闪退、日语语言包无法安装、旧版说明文档不随版本更新三项。
+```json
+{
+  "version": "x.y.z",
+  "pub_date": "2026-01-01T00:00:00Z",
+  "platforms": {
+    "windows-x86_64": {
+      "url": "https://github.com/fstoer-a/zimin-reader-release/releases/download/vx.y.z/doc-reader_x.y.z_x64-setup.exe",
+      "sha256": "<64 位小写十六进制>",
+      "signature": "<minisign 签名>"
+    },
+    "android-aarch64": {
+      "url": "https://github.com/fstoer-a/zimin-reader-release/releases/download/vx.y.z/doc-reader_x.y.z_aarch64.apk",
+      "sha256": "<64 位小写十六进制>",
+      "signature": ""
+    }
+  }
+}
+```
 
-完整说明见对应 Release 正文与 `latest.json` 的 `notes` 字段。
+查看当前版本号与校验值：
+
+```powershell
+$latest = Invoke-RestMethod 'https://github.com/fstoer-a/zimin-reader-release/releases/latest/download/latest.json'
+$latest.version
+$latest.platforms.'windows-x86_64'.sha256
+$latest.platforms.'android-aarch64'.sha256
+```
+
+各版本完整更新说明见对应 Release 正文与 `latest.json` 的 `notes` 字段。
 
 ---
 
@@ -100,6 +123,7 @@ SHA-256 与签名。应用启动后静默检查该文件，发现新版本时在
 - 插件类型：渲染插件、语法高亮语言包、阅读区配色主题、界面语言包。
 - 安装前显示来源、审核状态与校验值；市场安装强制校验 SHA-256。
 - 支持从本地文件导入插件包；插件可随时停用或卸载。
+- 清单由定时任务自动同步并人工复核，见 [插件商店与投稿](#插件商店与投稿)。
 - 插件开发见 [插件开发手册](docs/PLUGIN_API.md)，清单规则见 [插件商店清单规则](docs/PLUGIN_STORE.md)。
 
 ### 界面语言
@@ -139,6 +163,68 @@ SHA-256 与签名。应用启动后静默检查该文件，发现新版本时在
 
 ---
 
+## 插件商店与投稿
+
+### 投稿
+
+1. 按 [插件开发手册](docs/PLUGIN_API.md) 编写插件并自检；
+2. 按 [插件商店清单规则](docs/PLUGIN_STORE.md) 准备清单条目：`id`、`name`、`version`、`type`、`description`、
+   `author`、`license`、`sha256`（完整 64 位小写十六进制）、`download`、`sizeKb` 等；
+3. 在拉取请求中提交 `plugins/manifest.json` 的条目；自带包的插件同时把 zip 放入 `plugins/packs/`；
+4. 维护方按 [插件审核标准](docs/PLUGIN_REVIEW.md) 复核后合并。
+
+npm 上关键词为 `markdown-it-plugin` 且周下载量达到 5,000 的包会被自动收录为 `unreviewed` 条目
+（收录时计算 SHA-256），无需作者手动提交条目；自动收录不替代人工审核。
+
+### 自动更新机制
+
+商店清单由 `.github/workflows/plugin-store-sync.yml` 定期同步：
+
+| 项 | 说明 |
+|---|---|
+| 触发 | 每周日 03:00 UTC（`0 3 * * 0`）；也可在 Actions 页手动触发（`workflow_dispatch`，可勾选 `dry_run` 只读运行） |
+| 权限 | `contents: write`、`pull-requests: write`，使用仓库内置 `GITHUB_TOKEN`，不需要额外 secrets |
+| 步骤 | `scripts/store_sync.py` 依次调用 `scripts/scan_market.py`（社区收录）与 `scripts/pack_sync.py`（prism 语言包/主题包生成），再以 `pack_sync.py --verify` 校验清单哈希与磁盘 zip 一致 |
+| 提交方式 | 通过校验后由 workflow 推送 `release-bot/plugin-store-<日期>-<run id>` 分支并创建拉取请求，**不直接推送 `main`**；每次运行使用独立分支，不覆盖已有拉取请求；人工复核合并后，应用下次拉取清单即生效 |
+| 失败处理 | 任一步骤非 0 退出即失败且不提交；完整日志在 Actions 运行记录，摘要同时写入 Step Summary |
+| 无实质变化 | 扫描脚本带 `--skip-no-change`：只有 `weeklyDownloads`、`updatedAt`、`scannedAt` 等易变字段变动时不写盘；工作区无变更则不创建拉取请求 |
+| 下架名单 | 从清单删除条目后，把 id 写入 `plugins/denylist.json`；同步时跳过该 id 并从两份清单中移除，不会在下次扫描被并回 |
+| 安全闸 | 存在 `hashPending` 或空 `sha256` 的条目拒绝提交；条目数不得无故减少（仅允许下架名单移除）；候选池为空或低于下限（默认 100）判失败，不按「无变化」处理 |
+
+`plugins/denylist.json` 格式：
+
+```json
+{
+  "version": 1,
+  "entries": [
+    { "id": "markdown-it-example", "reason": "包已不可用", "removedAt": "2026-01-01" }
+  ]
+}
+```
+
+### 脚本用法
+
+`scripts/` 下的 `scan_market.py`、`pack_sync.py` 与源码仓库 `tools/` 的对应脚本功能一致（公开副本，
+注释按公开仓口径整理），可直接在本仓库运行；`store_sync.py` 是同步编排脚本。运行环境为 Python 3.12，仅依赖标准库。
+
+```bash
+# 完整同步（扫描 + 生成包 + 校验 + 摘要；提交与开 PR 由 workflow 完成）
+python scripts/store_sync.py
+
+# 只读扫描与校验，不写任何文件
+python scripts/store_sync.py --dry-run
+
+# 单独执行某一步
+python scripts/scan_market.py --apply --skip-no-change --denylist plugins/denylist.json
+python scripts/pack_sync.py --manifest plugins/manifest.json --out-dir plugins/packs
+python scripts/pack_sync.py --verify --manifest plugins/manifest.json --out-dir plugins/packs
+```
+
+`scripts/store_sync.py` 支持 `--summary-out <文件>` 输出摘要、`--min-candidates <N>` 调整候选池下限、
+`--results <文件>` 使用离线结果集复现。修改脚本时需与源码仓库 `tools/` 同步。
+
+---
+
 ## 仓库内容
 
 | 路径 | 内容 |
@@ -146,6 +232,9 @@ SHA-256 与签名。应用启动后静默检查该文件，发现新版本时在
 | `plugins/manifest.json` | 插件市场清单，含每个插件的类型、版本、下载地址与 SHA-256 |
 | `plugins/community_manifest.json` | 社区插件暂存清单，由收录脚本维护 |
 | `plugins/packs/` | 插件打包产物（语法高亮语言包、配色主题、渲染插件、语言包） |
+| `plugins/denylist.json` | 下架名单：自动收录跳过并移除其中的条目 |
+| `scripts/` | 商店同步脚本：`store_sync.py`（编排）、`scan_market.py`（社区收录）、`pack_sync.py`（prism 包生成与校验） |
+| `.github/workflows/plugin-store-sync.yml` | 定时同步插件清单并创建拉取请求 |
 | `docs/` | 插件、镜像与安装包校验相关文档 |
 
 清单由应用后端从本仓库 `main` 分支拉取，按 jsDelivr、ghproxy、GitHub raw 的顺序竞速，
@@ -188,10 +277,15 @@ renderer extensions, syntax-highlighting language packs, reading-area color them
 
 Requirements: Windows 10+ with WebView2, or Android 8.0+ (arm64) with the "All files access"
 permission granted. Installers and the update manifest `latest.json` are published on the Releases
-page. MD5 and SHA-256 checksums for each installer are listed at the end of every release note and
-in [docs/INSTALL_VERIFY.md](docs/INSTALL_VERIFY.md); verify the hash and scan for malware before
+page. The current version, download URLs and SHA-256 checksums are read from `latest.json`
+(`version`, `platforms.*.url`, `platforms.*.sha256`); this README does not hard-code them. Historical
+MD5 and SHA-256 values are listed at the end of every release note, and verification steps are in
+[docs/INSTALL_VERIFY.md](docs/INSTALL_VERIFY.md); verify the hash and scan for malware before
 installing. Plugin authors should start from [docs/PLUGIN_API.md](docs/PLUGIN_API.md) and
 [docs/PLUGIN_STORE.md](docs/PLUGIN_STORE.md); note that plugins are governed by informed consent,
 not a runtime sandbox, and a Content Security Policy blocks plugin access to external networks.
+The plugin store manifest is synchronized weekly by `.github/workflows/plugin-store-sync.yml`, which
+opens a pull request for review and never pushes to `main`; entries removed by maintainers are
+recorded in `plugins/denylist.json` and skipped by later scans.
 
 The application is licensed under GPL-2.0-or-later. Contact: fstoer@foxmail.com.

@@ -1,0 +1,70 @@
+name: 插件商店清单同步
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只运行扫描与校验，不提交分支、不创建拉取请求'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: plugin-store-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: 同步插件清单
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出 main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: 准备 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 扫描、打包并校验清单
+        id: sync
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "${DRY_RUN}" = "true" ]; then extra+=(--dry-run); fi
+          python scripts/store_sync.py \
+            --summary-out "$RUNNER_TEMP/plugin-store-sync.md" \
+            --min-candidates 100 \
+            "${extra[@]}"
+
+      - name: 提交分支并创建拉取请求
+        if: ${{ inputs.dry_run != true && steps.sync.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          date_utc="$(date -u +%Y%m%d)"
+          branch="release-bot/plugin-store-${date_utc}-${GITHUB_RUN_ID}"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -b "$branch"
+          git add plugins/
+          git commit -m "chore(plugins): 同步插件商店清单（${date_utc}）"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${branch}"
+          gh pr create \
+            --base main \
+            --head "$branch" \
+            --title "插件商店清单同步（${date_utc}）" \
+            --body-file "$RUNNER_TEMP/plugin-store-sync.md"
