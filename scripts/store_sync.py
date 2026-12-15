@@ -157,6 +157,9 @@ def build_summary(args, ctx):
         out.append("- 扫描：候选 %s 个；阈值通过 %s 个；刷新下载量 %s 条；下架名单跳过 %s 条；429 受限 %s 次；重试耗尽失败 %s 次" % (
             stats.get("candidates", "?"), stats.get("passed", "?"), stats.get("refreshed", "?"),
             stats.get("denied", "?"), stats.get("rate_limited", "?"), stats.get("failed", "?")))
+        if stats.get("failed", 0) > 0:
+            out.append("- **注意**：本次有 %s 次上游请求失败（重试耗尽，见 Actions 日志中的 `[fail]` 行），"
+                       "相关条目可能未收录或下载量未刷新，下次同步会重试。" % stats["failed"])
     out.append("- 校验：pack_sync --verify 通过；无 hashPending 条目；条目数检查通过")
     if ctx.get("pack_lines"):
         out.append("- 打包：%s" % "；".join(ctx["pack_lines"][-3:]))
@@ -287,10 +290,8 @@ def main():
         ctx["stats"] = parse_scan_stats(scan_lines)
         if rc != 0:
             raise RuntimeError("scan_market.py 退出码 %d（见上方日志）；清单未提交" % rc)
-        if ctx["stats"].get("failed", 0) > 0:
-            raise RuntimeError(
-                "上游请求失败 %d 次（重试耗尽，见上方 [fail] 日志）：本次扫描结果不完整，拒绝提交；请重跑"
-                % ctx["stats"]["failed"])
+        # 个别请求失败（如 npm 下载量接口 429 重试耗尽）不中止同步：结果可能不完整，
+        # 在摘要中明确告警，相关条目下次扫描会重试。脚本级致命错误（退出码非 0）才中止。
 
         # 2) 生成/刷新 prism 语言包与主题包（幂等）
         pack_cmd = [sys.executable, args.pack_script, "--manifest", manifest,
