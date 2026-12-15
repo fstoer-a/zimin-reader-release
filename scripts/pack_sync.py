@@ -418,8 +418,9 @@ def normalize_id(pid):
 
 
 # ---------------------------------------------------------------- 清单合并
-def merge_manifest(old, entries):
+def merge_manifest(old, entries, keep_ids=None):
     """保留既有条目与原有顺序（含旧 38 条，不补 type）；生成条目原位替换，新增条目按 id 顺序追加；id 去重"""
+    keep_ids = keep_ids or set()
     old_plugins = list(old.get("plugins") or [])
     old_gen = {p.get("id"): p for p in old_plugins if is_generated(p)}
     taken = {normalize_id(p.get("id")) for p in old_plugins if not is_generated(p)}
@@ -433,8 +434,9 @@ def merge_manifest(old, entries):
         prev = old_gen.get(entry["id"])
         if prev is None:
             added.append(entry["id"])
-        elif prev.get("sha256") == entry["sha256"] and prev.get("download") == entry["download"] \
-                and prev.get("name") == entry["name"] and prev.get("version") == entry["version"]:
+        elif prev.get("download") == entry["download"] and prev.get("name") == entry["name"] \
+                and prev.get("version") == entry["version"] \
+                and (prev.get("sha256") == entry["sha256"] or entry["id"] in keep_ids):
             unchanged.append(entry["id"])
             entry = prev  # 原样保留，避免无意义 diff
         else:
@@ -462,10 +464,24 @@ def is_generated(entry):
     return pid.startswith(LANG_ID_PREFIX) or pid.startswith(THEME_ID_PREFIX)
 
 
-def write_zips(zips, out_dir):
+def zip_contents_equal(path, data):
+    """比较磁盘 zip 与新生 zip 的「解压后内容」是否一致（忽略压缩字节差异）。"""
+    try:
+        with zipfile.ZipFile(path) as a, zipfile.ZipFile(io.BytesIO(data)) as b:
+            if a.namelist() != b.namelist():
+                return False
+            return all(a.read(n) == b.read(n) for n in a.namelist())
+    except Exception:
+        return False
+
+
+def write_zips(zips, out_dir, skip_ids=None):
+    skip_ids = skip_ids or set()
     os.makedirs(out_dir, exist_ok=True)
     written = 0
     for meta, data in zips:
+        if meta["id"] in skip_ids:
+            continue  # 内容一致：保留既有 zip 字节，避免跨平台压缩差异造成全量重写
         path = os.path.join(out_dir, "%s-%s.zip" % (meta["id"], meta["version"]))
         if os.path.exists(path):
             with open(path, "rb") as f:
@@ -514,9 +530,17 @@ def run_sync(args):
             except Exception as e:
                 log("既有清单解析失败：%s（未改动）" % e)
                 return 1
-        plugins, added, updated, unchanged = merge_manifest(old, entries)
+        out_dir = os.path.abspath(args.out_dir)
+        # 内容一致的包保留既有 zip 字节与清单哈希：不同平台/不同 zlib 版本的压缩结果可能不同，
+        # 但解压后的文件内容相同，不应触发全量重写与哈希变更。
+        same_ids = set()
+        for meta, data in zips:
+            path = os.path.join(out_dir, "%s-%s.zip" % (meta["id"], meta["version"]))
+            if os.path.exists(path) and zip_contents_equal(path, data):
+                same_ids.add(meta["id"])
+        plugins, added, updated, unchanged = merge_manifest(old, entries, same_ids)
         # 落盘：先包，后清单（任何一步异常都不写半成品清单）
-        written = write_zips(zips, os.path.abspath(args.out_dir))
+        written = write_zips(zips, out_dir, same_ids)
         changed = json.dumps(plugins, ensure_ascii=False, sort_keys=False) != \
             json.dumps(old.get("plugins") or [], ensure_ascii=False, sort_keys=False)
         if changed:
@@ -525,8 +549,9 @@ def run_sync(args):
             out["plugins"] = plugins
             out["updatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             os.makedirs(os.path.dirname(manifest_path) or ".", exist_ok=True)
+            indent = detect_indent(manifest_path)
             with open(manifest_path, "w", encoding="utf-8") as f:
-                json.dump(out, f, ensure_ascii=False, indent=detect_indent(manifest_path))
+                json.dump(out, f, ensure_ascii=False, indent=indent)
                 f.write("\n")
             log("清单已更新：%s（总条目 %d）" % (manifest_path, len(plugins)))
         else:
